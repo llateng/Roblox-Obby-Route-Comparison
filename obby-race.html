@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Obby Race: top-down view of A*, Value Iteration and Expectimax</title>
+<meta name="description" content="Watch three planning algorithms race through a blocky obstacle course where every jump can fail.">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#132a45;--panel:hsl(217, 46%, 22%);--line:#2b3750;--tx:#f7f1f1;--mut:#9fb0cc;--acc:#2f7df6;--go:#35c759;--bad:#ff5b5b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 Fredoka,"Trebuchet MS",system-ui,sans-serif}
+.wrap{max-width:1240px;margin:0 auto;padding:24px 16px 40px}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.05;margin:0 0 6px;font-weight:700}
+.lead{color:var(--mut);margin:0 0 18px;max-width:68ch}
+.bar{display:flex;flex-wrap:wrap;gap:14px 20px;align-items:end;background:var(--panel);border:2px solid var(--line);border-radius:12px;padding:14px 16px}
+.bar label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mut);min-width:150px}
+.bar b{color:var(--tx);font-weight:600}
+select,input[type=range]{font:inherit;width:100%}
+select{background:var(--bg);color:var(--tx);border:2px solid var(--line);border-radius:8px;padding:6px}
+button{font:700 16px Fredoka,system-ui,sans-serif;border:0;border-radius:10px;padding:11px 22px;cursor:pointer;color:#fff;background:var(--go);box-shadow:0 4px 0 #1f8a3b}
+button.alt{background:#46526b;box-shadow:0 4px 0 #2b3448}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 rgba(0,0,0,.4)}
+:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
+.about{margin:14px 2px 6px;color:var(--mut);max-width:90ch}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--mut);margin:0 2px 14px}
+.key i{display:inline-block;width:22px;height:5px;border-radius:3px;vertical-align:middle;margin-right:6px}
+#map{border:2px solid var(--line);border-radius:12px;margin-bottom:16px}#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}.show{display:block;padding:0 14px 12px;font-size:13px;color:var(--mut)}
+.lane{background:var(--panel);border:2px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.lane header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px}
+.lane h2{margin:0;font-size:20px;font-weight:600}
+.lane small{color:var(--mut);display:block;font-size:13px}
+.tag{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:#1d4a2b;color:#8ff0a7;white-space:nowrap}
+.tag.bad{background:#552222;color:#ffb0b0}
+canvas{width:100%;height:auto;display:block;background:#18202f}
+.hud{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;border-top:2px solid var(--line)}
+.hud div{padding:8px 4px;border-right:2px solid var(--line)}.hud div:last-child{border:0}
+.hud span{display:block;font-size:12px;color:var(--mut)}.hud strong{font-size:20px}
+.msg{padding:8px 14px;min-height:38px;font-weight:600;border-top:2px solid var(--line)}
+.stats{padding:8px 14px 12px;font-size:13px;color:var(--mut);border-top:2px solid var(--line)}
+.stats b{color:var(--tx);font-weight:600}
+footer{margin-top:20px;font-size:13px;color:var(--mut);max-width:90ch}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Obby Race</h1>
+<p class="lead"> Three planners start on the same obby and each avatar picks its own route. </p>
+<div class="bar">
+<label>Course<select id="cs"><option value="grand">Grand Obby (16 platforms)</option><option value="cross">Crossroads</option><option value="lava">Lava Trap</option></select></label>
+<label><span>Hard-jump success <b id="hv"></b></span><input type="range" id="hp" min="10" max="90" step="5" value="35"></label>
+<label><span>Expectimax depth <b id="dv"></b></span><input type="range" id="dp" min="1" max="6" value="2"></label>
+<label>Expectimax leaf estimate<select id="hk"><option value="opt">Optimistic (all jumps land)</option><option value="dist">Distance to goal</option></select></label>
+<label>Speed<select id="sp"><option value="0.6">Slow</option><option value="1" selected>Normal</option><option value="2">Fast</option></select></label>
+<button id="go" type="button">Start race</button><button id="rp" class="alt" type="button">Replay</button><button id="rs" class="alt" type="button">Reset</button>
+</div>
+<p class="about" id="about"></p>
+<div class="key"><span><i style="background:#ff4fd8"></i>A* route</span><span><i style="background:#2dd4ff"></i>Value Iteration route</span><span><i style="background:#b38bff"></i>Expectimax route</span><span><i style="background:#35c759"></i>easy jump 90%</span><span><i style="background:#ffc933"></i>medium 70%</span><span><i style="background:#ff4d4d"></i>hard (slider)</span><span>Blue Platform = Spawn, Purple Platform = Checkpoint, Gold platform = GOAL</span></div>
+<canvas id="map" width="1100" height="560" aria-label="Top-down map of the obby with three racing avatars"></canvas>
+<div id="cards"></div>
+</div>
+<script>
+
+const RW={st:-1,cp:5,fl:-10,la:-100,go:100},G=.97;
+const COURSES={
+grand:{about:"Three paths to the middle checkpoint, then three paths to the goal that consist of: a lava shortcut, a hard jump, and a longer, safer route. At the default settings A*, expectimax (depth 2) and Value Iteration each choose a different route. Raise the depth to 3 and expectimax catches up.",
+P:{S:[0,0,0,1],H1:[11,-2,0],M1:[8,3,0],M2:[15,4,0],N1:[4,6,0],N2:[10,10,0],N3:[16,11,0,1],N4:[20,7,0,0,"N3"],C1:[22,0,0,1],X1:[30,0,0,0,"C1"],T1:[27,-5,0,0,"C1"],T2:[32,-6,0,0,"C1"],W1:[26,5,0,0,"C1"],W2:[31,8,0,0,"C1"],W3:[37,5,0,0,"C1"],G:[41,0,0]},R:{},
+J:["S>H1","H1>C1","S>M1","M1>M2","M2>C1","S>N1","N1>N2","N2>N3","N3>N4","N4>C1","C1>X1","X1>G!","C1>T1","T1>T2","T2>G","C1>W1","W1>W2","W2>W3","W3>G"]},
+cross:{about:"Short route: an easy jump, then a hard climb. Long route: four easy jumps with a checkpoint at E2.",P:{S:[0,0,0,1],A:[7,0,0],E1:[4,5,0],E2:[9,6,1,1],E3:[13,4,2],G:[16,0,2]},R:{E3:"E2"},J:["S>A","A>G","S>E1","E1>E2","E2>E3","E3>G"]},
+lava:{about:"The shortcut ends with a hard jump over lava, where failure ends the run. The detour has no lava and a checkpoint at W2.",P:{S:[0,0,0,1],L:[7,0,0],W1:[5,4,0],W2:[11,5,0,1],G:[18,0,0]},R:{},J:["S>L","L>G!","S>W1","W1>W2","W2>G"]}};
+const dst=(M,a,b)=>{const p=M.pl[a],q=M.pl[b];return Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z)};
+function mk(cid,hp){const c=COURSES[cid],pl={},ids=Object.keys(c.P);
+ids.forEach(id=>{const[x,y,z,cp,rs]=c.P[id];pl[id]={id,x,y,z,cp:!!cp,rs:cp?id:(rs||c.R[id]||"S")}});
+const J=c.J.map(t=>{const lv=t.endsWith("!"),[f,o]=t.replace("!","").split(">"),a=pl[f],b=pl[o],h=Math.hypot(b.x-a.x,b.y-a.y),dz=b.z-a.z,s=Math.max(0,h+1.5*Math.max(dz,0)-.25*Math.max(-dz,0));
+return{f,o,lv,d:s<7.5?"easy":s<10.5?"medium":"hard",h}});
+const goal="G",term=s=>s==goal||s=="LAVA",pr=j=>j.d=="easy"?.9:j.d=="medium"?.7:hp;
+const sc=j=>[j.o,RW.st+(j.o==goal?RW.go:pl[j.o].cp?RW.cp:0)];
+return{c,pl,ids,J,goal,start:"S",term,pr,sc,acts:s=>term(s)?[]:J.filter(j=>j.f==s),
+out:j=>{const p=pr(j),[d,r]=sc(j);return[[p,d,r],[1-p,j.lv?"LAVA":pl[j.f].rs,RW.st+(j.lv?RW.la:RW.fl)]]}}}
+function astar(M,s0){const gs={[s0]:0},par={},cl=new Set();let q=[[0,s0]],ex=0;
+while(q.length){q.sort((a,b)=>a[0]-b[0]);const[,s]=q.shift();if(cl.has(s))continue;cl.add(s);ex++;
+if(s==M.goal){const p=[];let u=s;while(u!=s0){p.unshift(par[u]);u=par[u].f}return{path:p,ex}}
+for(const j of M.acts(s)){const n=gs[s]+dst(M,j.f,j.o);if(n<(gs[j.o]??1e9)){gs[j.o]=n;par[j.o]=j;q.push([n+dst(M,j.o,M.goal),j.o])}}}}
+function solveA(M){const pol={};M.ids.forEach(s=>{if(!M.term(s))pol[s]=astar(M,s).path[0]});return{pol,nodes:astar(M,M.start).ex}}
+function solveV(M){const V={LAVA:0};M.ids.forEach(s=>V[s]=0);const Q=j=>M.out(j).reduce((a,[p,d,r])=>a+p*(r+G*V[d]),0);
+for(let k=0;k<5000;k++){let dl=0;for(const s of M.ids){if(M.term(s))continue;const b=Math.max(...M.acts(s).map(Q));dl=Math.max(dl,Math.abs(b-V[s]));V[s]=b}if(dl<1e-9)break}
+const pol={};M.ids.forEach(s=>{if(!M.term(s))pol[s]=M.acts(s).reduce((a,j)=>Q(j)>Q(a)+1e-9?j:a)});return{pol}}
+function leaf(M,hk){const V={LAVA:0};M.ids.forEach(s=>V[s]=0);
+if(hk=="dist"){M.ids.forEach(s=>V[s]=M.term(s)?0:-dst(M,s,M.goal));return V}
+for(let k=0;k<400;k++)for(const s of M.ids)if(!M.term(s))V[s]=Math.max(...M.acts(s).map(j=>{const[d,r]=M.sc(j);return r+G*V[d]}));return V}
+function solveE(M,depth,hk){const H=leaf(M,hk);let n=0;
+const dec=(s,k)=>{n++;if(M.term(s))return 0;if(!k)return H[s];return Math.max(...M.acts(s).map(j=>ch(j,k)))};
+const ch=(j,k)=>{n++;return M.out(j).reduce((a,[p,d,r])=>a+p*(r+G*dec(d,k-1)),0)};
+const pol={};let nodes=0;
+M.ids.forEach(s=>{if(M.term(s))return;n=0;let b=-1e9,bj;for(const j of M.acts(s)){const q=ch(j,depth);if(q>b+1e-9){b=q;bj=j}}pol[s]=bj;if(s==M.start)nodes=n});return{pol,nodes}}
+function ev(M,pol,kind){const V={LAVA:0};M.ids.forEach(s=>V[s]=s==M.goal&&kind=="s"?1:0);
+for(let k=0;k<3000;k++){let dl=0;for(const s of M.ids){if(M.term(s))continue;const n=M.out(pol[s]).reduce((a,[p,d,r])=>a+p*(kind=="s"?V[d]:r+G*V[d]),0);dl=Math.max(dl,Math.abs(n-V[s]));V[s]=n}if(dl<1e-10)break}return V[M.start]}
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function epi(M,pol,r){let s=M.start,e=[];for(let i=0;i<200&&!M.term(s);i++){const j=pol[s],ok=r()<M.pr(j),n=M.out(j)[ok?0:1][1];e.push({j,ok,n});s=n}return e}
+function route(M,pol){const r=[];let s=M.start;while(!M.term(s)&&r.length<50){const j=pol[s];r.push(j);s=j.o}return r}
+
+/* ---------- top-down scene ---------- */
+const W=1100,H=560,HS=1.7,TH=.55,COL={easy:"#35c759",medium:"#ffc933",hard:"#ff4d4d"},LC=["#ff4fd8","#2dd4ff","#b38bff"],LT=["A*","VI","EX"];
+function shade(h,f){const n=parseInt(h.slice(1),16);return`rgb(${(n>>16&255)*f|0},${(n>>8&255)*f|0},${(n&255)*f|0})`}
+function camFor(M){const pts=[];for(const p of Object.values(M.pl)){pts.push([p.x-HS-1,-(p.y+HS)-.45*p.z-3.2],[p.x+HS+1,-(p.y-HS)-.45*p.z+TH+1])}
+for(const j of M.J)if(j.lv){const a=M.pl[j.f],b=M.pl[j.o];pts.push([Math.min(a.x,b.x),-Math.max(a.y,b.y)-3],[Math.max(a.x,b.x),-Math.min(a.y,b.y)+3])}
+const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys),
+sc=Math.min((W-30)/(x1-x0),(H-30)/(y1-y0),42),ox=(W-sc*(x1-x0))/2-sc*x0,oy=(H-sc*(y1-y0))/2-sc*y0;
+return{sc,P:(x,y,z)=>[ox+sc*x,oy+sc*(-y-.45*z)]}}
+const pcol=(M,p)=>p.id==M.start?"#3d8bfd":p.id==M.goal?"#f7c531":p.cp?"#a45be0":"#c9d1dc";
+function rr(c,x,y,w,h,r){c.beginPath();c.roundRect(x,y,w,h,r)}
+function plat(c,cam,M,p){const{P,sc}=cam,col=pcol(M,p),[cx,cy]=P(p.x,p.y,p.z),h=HS*sc,th=TH*sc;
+if(p.z>0){const[sx,sy]=P(p.x,p.y,0);c.fillStyle="rgba(0,0,0,.4)";rr(c,sx-h+5,sy-h+7,2*h,2*h,8);c.fill()}
+c.fillStyle=shade(col,.55);rr(c,cx-h,cy-h+th,2*h,2*h,8);c.fill();
+c.fillStyle=col;c.strokeStyle="rgba(0,0,0,.5)";c.lineWidth=2;rr(c,cx-h,cy-h,2*h,2*h,8);c.fill();c.stroke();
+c.fillStyle=shade(col,1.12);for(const i of[-1,1])for(const j of[-1,1]){c.beginPath();c.arc(cx+i*h*.68,cy+j*h*.68,sc*.2,0,7);c.fill()}
+c.textAlign="center";c.lineWidth=3;c.strokeStyle="rgba(0,0,0,.6)";c.fillStyle="#fff";
+if(p.cp&&p.id!=M.start){c.strokeStyle="#fff";c.lineWidth=2;c.beginPath();c.moveTo(cx-h*.55,cy-h*.2);c.lineTo(cx-h*.55,cy-h*.85);c.stroke();c.fillStyle="#ff5bd1";c.beginPath();c.moveTo(cx-h*.55,cy-h*.85);c.lineTo(cx-h*.1,cy-h*.65);c.lineTo(cx-h*.55,cy-h*.45);c.fill();c.fillStyle="#fff";c.strokeStyle="rgba(0,0,0,.6)";c.lineWidth=3}
+c.lineJoin="round";const sp=p.id==M.start||p.id==M.goal,t=p.id==M.start?"SPAWN":p.id==M.goal?"GOAL":p.id,fy=sp?cy+h*.82:cy+sc*.3;c.font=`700 ${sc*(sp?.6:.8)}px Fredoka,sans-serif`;c.strokeText(t,cx,fy);c.fillText(t,cx,fy);
+if(p.id==M.goal){c.font=`700 ${sc*1.5}px Fredoka,sans-serif`;c.fillText("★",cx,cy+sc*.35)}
+if(p.z>0){c.font=`600 ${sc*.55}px Fredoka,sans-serif`;c.strokeText("z="+p.z,cx,cy+h*.85);c.fillText("z="+p.z,cx,cy+h*.85)}}
+const arcH=j=>1.2+.1*j.h;
+function arcPos(M,j,u){const a=M.pl[j.f],b=M.pl[j.o],zb=a.z+(b.z-a.z)*u;return{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:zb+arcH(j)*Math.sin(Math.PI*u),zb}}
+function seg(cam,M,j,off){const a=M.pl[j.f],b=M.pl[j.o],[ax,ay]=cam.P(a.x,a.y,a.z),[bx,by]=cam.P(b.x,b.y,b.z),L=Math.hypot(bx-ax,by-ay),ux=(bx-ax)/L,uy=(by-ay)/L,e=HS*cam.sc*1.05/Math.max(Math.abs(ux),Math.abs(uy)),nx=-uy*off,ny=ux*off;
+return{x1:ax+ux*e+nx,y1:ay+uy*e+ny,x2:bx-ux*e+nx,y2:by-uy*e+ny,ux,uy}}
+function jumps(c,cam,M,lanes){
+lanes.forEach((L,i)=>{if(!L.show)return;for(const j of L.rt){const s=seg(cam,M,j,(i-1)*7);c.strokeStyle=LC[i];c.globalAlpha=.9;c.lineWidth=5;c.lineCap="round";c.beginPath();c.moveTo(s.x1,s.y1);c.lineTo(s.x2,s.y2);c.stroke();c.globalAlpha=1}});
+for(const j of M.J){const s=seg(cam,M,j,0);c.strokeStyle=COL[j.d];c.fillStyle=COL[j.d];c.lineWidth=3;c.lineCap="round";c.setLineDash(j.lv?[8,6]:[]);c.beginPath();c.moveTo(s.x1,s.y1);c.lineTo(s.x2,s.y2);c.stroke();c.setLineDash([]);
+c.beginPath();c.moveTo(s.x2,s.y2);c.lineTo(s.x2-s.ux*11-s.uy*5,s.y2-s.uy*11+s.ux*5);c.lineTo(s.x2-s.ux*11+s.uy*5,s.y2-s.uy*11-s.ux*5);c.fill()}
+for(const j of M.J){const s=seg(cam,M,j,0),mx=(s.x1+s.x2)/2,my=(s.y1+s.y2)/2,t=Math.round(M.pr(j)*100)+"%"+(j.lv?" LAVA":"");
+c.lineJoin="round";c.font=`700 ${Math.max(11,cam.sc*.6)}px Fredoka,sans-serif`;const w=c.measureText(t).width+12,h=cam.sc*.95;c.fillStyle="rgba(16,21,31,.9)";rr(c,mx-w/2,my-h/2,w,h,6);c.fill();c.strokeStyle=COL[j.d];c.lineWidth=2;c.stroke();
+c.fillStyle=j.lv?"#ffb36b":"#fff";c.textAlign="center";c.fillText(t,mx,my+cam.sc*.22)}}
+function lavaPool(c,cam,M,now){for(const j of M.J)if(j.lv){const a=M.pl[j.f],b=M.pl[j.o],xa=Math.min(a.x,b.x),xb=Math.max(a.x,b.x),yb=Math.max(a.y,b.y)+3,ya=Math.min(a.y,b.y)-3,[x0,y0]=cam.P(xa,yb,0),[x1,y1]=cam.P(xb,ya,0);
+c.fillStyle="#ff7a1a";rr(c,x0,y0,x1-x0,y1-y0,10);c.fill();
+for(let i=0;i<14;i++){const px=x0+(x1-x0)*((i*.618)%1),py=y0+(y1-y0)*(((i*.37)+now/3000)%1),r=cam.sc*(.22+.16*Math.sin(now/300+i));c.fillStyle="#ffd166";c.beginPath();c.arc(px,py,Math.abs(r),0,7);c.fill()}}}
+function avatar(c,x,y,s,col,al,spin,sz,tag,tc){c.save();c.translate(x,y);c.rotate(spin);c.scale(sz,sz);c.globalAlpha=al;
+const r=(px,py,w,h,f)=>{c.fillStyle=f;c.fillRect(px*s,py*s,w*s,h*s);c.strokeStyle="rgba(0,0,0,.55)";c.lineWidth=1.2;c.strokeRect(px*s,py*s,w*s,h*s)};
+r(-.55,-.3,1.1,.95,col);r(-1.05,-.3,.45,.85,"#ffd23f");r(.6,-.3,.45,.85,"#ffd23f");r(-.45,-.95,.9,.9,"#5b3a1e");r(-.3,-.35,.6,.25,"#ffd23f");
+c.restore();c.save();c.globalAlpha=al;c.font=`700 ${Math.max(11,s*.9)}px Fredoka,sans-serif`;c.textAlign="center";const w=c.measureText(tag).width+10;
+c.fillStyle=tc;rr(c,x-w/2,y-s*2.3,w,s*1,5);c.fill();c.fillStyle="#10151f";c.fillText(tag,x,y-s*1.5);c.restore()}
+function bg(c,cam){c.fillStyle="#18202f";c.fillRect(0,0,W,H);c.strokeStyle="rgba(255,255,255,.05)";c.lineWidth=1;const g=cam.sc*2,[ox,oy]=cam.P(0,0,0);
+for(let x=ox%g;x<W;x+=g){c.beginPath();c.moveTo(x,0);c.lineTo(x,H);c.stroke()}for(let y=oy%g;y<H;y+=g){c.beginPath();c.moveTo(0,y);c.lineTo(W,y);c.stroke()}}
+
+/* ---------- lanes ---------- */
+const NAMES=[["A*","Shortest path, ignores risk"],["Value Iteration","Exact optimal expected reward"],["Expectimax","Tree search, depth-limited"]];
+const $=id=>document.getElementById(id);let M,cam,lanes=[],place=0,lastSeed=1,conf=[],dirty=true,ctx;
+const standPos=p=>({x:p.x,y:p.y,z:p.z,zb:p.z});
+function reset(L){L.i=0;L.ph="wait";L.t0=performance.now();L.pos=standPos(M.pl[M.start]);L.falls=0;L.jumps=0;L.done=false;L.run=false;L.alpha=1;L.spin=0;L.sz=1;L.msg="Ready. Press Start race.";L.place=0;L.ring=-1e9;L.rp=null;ui(L)}
+function ui(L){L.el.f.textContent=L.falls;L.el.j.textContent=L.jumps;L.el.s.textContent=L.done?(L.res=="goal"?"#"+L.place+" finish":"Burned"):L.run?"Running":"Ready";L.el.m.textContent=L.msg}
+function begin(seed){lastSeed=seed;place=0;conf=[];for(const L of lanes){reset(L);L.ev=epi(M,L.pol,rng(seed));L.run=true;L.msg="Go!";ui(L)}}
+function fin(L,res,now){L.done=true;L.run=false;L.res=res;if(res=="goal"){L.place=++place;L.msg=`Reached the goal with ${L.falls} fall${L.falls==1?"":"s"} and ${L.jumps} landed jumps.`;
+const[gx,gy]=cam.P(L.pos.x,L.pos.y,L.pos.z);for(let i=0;i<30;i++)conf.push({x:gx,y:gy,vx:(Math.random()-.5)*6,vy:-Math.random()*7-2,c:["#ffd23f",LC[lanes.indexOf(L)],"#35c759","#fff"][i%4]})}
+else L.msg=`Fell into lava after ${L.falls} fall${L.falls==1?"":"s"}. Run over.`;ui(L)}
+function tick(L,now,sp){if(!L.run)return;const e=L.ev[L.i];if(!e){fin(L,"goal",now);return}const t=(now-L.t0)*sp;
+if(L.ph=="wait"){if(t>400){L.ph="jump";L.t0=now}}
+else if(L.ph=="jump"){const u=Math.min(1,t/850);L.pos=arcPos(M,e.j,e.ok?u:u*.55);
+if(u>=1){if(e.ok){L.jumps++;L.pos=standPos(M.pl[e.j.o]);L.i++;L.ph="wait";L.t0=now;L.msg=`${e.j.f} → ${e.j.o}: landed`;ui(L);if(e.j.o==M.goal)fin(L,"goal",now)}
+else{L.ph="fall";L.t0=now;L.fp={...L.pos};L.falls++;L.msg=`${e.j.f} → ${e.j.o}: missed!`;ui(L)}}}
+else if(L.ph=="fall"){const s=t/1000;L.pos={...L.fp,z:L.fp.z-14*s*s};L.alpha=Math.max(0,1-s/.8);L.sz=Math.max(.2,1-s/.9);L.spin=s*5;
+if(s>.75){L.alpha=1;L.sz=1;L.spin=0;if(e.n=="LAVA")fin(L,"lava",now);else{L.pos=standPos(M.pl[e.n]);L.ring=now;L.rp=M.pl[e.n];L.i++;L.ph="wait";L.t0=now;L.msg=`Back to ${e.n}. Try again.`;ui(L)}}}}
+function draw(now){const c=ctx;bg(c,cam);lavaPool(c,cam,M,now);const order=[...M.ids].sort((a,b)=>M.pl[b].y-M.pl[a].y);order.forEach(id=>plat(c,cam,M,M.pl[id]));jumps(c,cam,M,lanes);
+lanes.forEach((L,i)=>{if(L.rp&&now-L.ring<700){const[x,y]=cam.P(L.rp.x,L.rp.y,L.rp.z);c.strokeStyle=LC[i];c.globalAlpha=1-(now-L.ring)/700;c.lineWidth=4;c.beginPath();c.arc(x+(i-1)*cam.sc*.9,y,cam.sc*(.5+(now-L.ring)/300),0,7);c.stroke();c.globalAlpha=1}});
+lanes.forEach((L,i)=>{if(L.done&&L.res=="lava")return;const dx=(i-1)*cam.sc*.9,[x,y]=cam.P(L.pos.x,L.pos.y,L.pos.z),[sx,sy]=cam.P(L.pos.x,L.pos.y,L.pos.zb);
+c.fillStyle="rgba(0,0,0,.35)";c.beginPath();c.ellipse(sx+dx,sy+cam.sc*.35,cam.sc*.8*L.sz,cam.sc*.3*L.sz,0,0,7);c.fill();avatar(c,x+dx,y,cam.sc*.6,LC[i],L.alpha,L.spin,L.sz,LT[i],LC[i])});
+for(const q of conf){q.x+=q.vx;q.y+=q.vy;q.vy+=.25;c.fillStyle=q.c;c.fillRect(q.x,q.y,6,9)}conf=conf.filter(q=>q.y<H+20)}
+let last=0;function loop(now){const sp=+$("sp").value;lanes.forEach(L=>tick(L,now,sp));const busy=lanes.some(L=>L.run)||conf.length;if(busy||dirty||now-last>300){draw(now);last=now;dirty=false}requestAnimationFrame(loop)}
+function solve(){const cid=$("cs").value,hp=$("hp").value/100,d=+$("dp").value;$("hv").textContent=Math.round(hp*100)+"%";$("dv").textContent=d;
+$("about").textContent=COURSES[cid].about;M=mk(cid,hp);cam=camFor(M);
+const R=[solveA(M),solveV(M),solveE(M,d,$("hk").value)],rs=R.map(r=>route(M,r.pol)),str=r=>[M.start,...r.map(j=>j.o)].join(" → "),opt=str(rs[1]);
+if(!lanes.length){$("cards").innerHTML=NAMES.map((n,i)=>`<section class="lane" style="border-top:6px solid ${LC[i]}"><header><div><h2></h2><small>${n[1]}</small></div><span class="tag"></span></header><div class="hud"><div><span>Falls</span><strong>0</strong></div><div><span>Jumps landed</span><strong>0</strong></div><div><span>Status</span><strong>Ready</strong></div></div><div class="msg" aria-live="polite"></div><div class="stats"></div><label class="show"><input type="checkbox" checked> Show route on map</label></section>`).join("");
+lanes=[...document.querySelectorAll(".lane")].map(s=>{const st=s.querySelectorAll("strong"),L={s,show:true,el:{f:st[0],j:st[1],s:st[2],m:s.querySelector(".msg")}};s.querySelector("input").onchange=e=>{L.show=e.target.checked;dirty=true};return L})}
+lanes.forEach((L,i)=>{L.pol=R[i].pol;L.rt=rs[i];const same=str(rs[i])==opt;L.s.querySelector("h2").textContent=NAMES[i][0]+(i==2?` (depth ${d})`:"");
+const tg=L.s.querySelector(".tag");tg.textContent=i==1?"Optimal reference":same?"Matches optimal route":"Differs from optimal";tg.className="tag"+(i!=1&&!same?" bad":"");
+L.s.querySelector(".stats").innerHTML=`Route: <b>${str(rs[i])}</b><br>Expected return <b>${ev(M,R[i].pol,"r").toFixed(1)}</b> · Chance of reaching the goal <b>${(ev(M,R[i].pol,"s")*100).toFixed(0)}%</b>${R[i].nodes?` · ${i?"Tree nodes":"Nodes expanded"} <b>${R[i].nodes}</b>`:""}`;reset(L)});conf=[];dirty=true}
+function init(){ctx=$("map").getContext("2d");["cs","hp","dp","hk"].forEach(i=>$(i).addEventListener("input",solve));
+$("go").onclick=()=>begin(Math.floor(Math.random()*1e9));$("rp").onclick=()=>begin(lastSeed);$("rs").onclick=()=>{lanes.forEach(reset);conf=[];dirty=true};
+solve();requestAnimationFrame(loop)}
+init();
+</script>
+</body>
+</html>
